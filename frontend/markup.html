@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Markup Studio — CAD AI Editor</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, sans-serif; background: #0a1628; color: #fff; padding: 16px; max-width: 1100px; margin: 0 auto; }
+  h1 { color: #d4af37; font-size: 24px; margin-bottom: 4px; }
+  .sub { color: #888; font-size: 13px; margin-bottom: 16px; }
+  .sub a { color: #d4af37; text-decoration: none; }
+  .card { background: #132540; border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .card h2 { font-size: 16px; margin-bottom: 10px; color: #d4af37; }
+  input[type=file] { display: none; }
+  .btn { display: inline-block; background: #d4af37; color: #0a1628; border: none; border-radius: 10px; padding: 12px 18px; font-size: 15px; font-weight: 700; cursor: pointer; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .btn.secondary { background: #1a3a5c; color: #fff; }
+  .btn.danger { background: #7f1d1d; color: #fff; }
+  .btn.block { display: block; width: 100%; text-align: center; }
+  .status { font-size: 13px; color: #888; margin-top: 8px; min-height: 18px; }
+  .ok { color: #4ade80; }
+  .warn { color: #fbbf24; }
+  .hidden { display: none; }
+
+  /* Drop zone */
+  .dropzone { background: #1a3a5c; border: 2px dashed #d4af37; border-radius: 12px; padding: 36px 16px; text-align: center; cursor: pointer; font-size: 16px; }
+  .dropzone.dragging { background: #2a4a6c; border-color: #fff; }
+
+  /* Toolbar */
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .toolbar .group { display: flex; gap: 6px; align-items: center; padding-right: 10px; margin-right: 2px; border-right: 1px solid #2a4a6c; }
+  .toolbar .group:last-child { border-right: none; padding-right: 0; margin-right: 0; }
+  .tool-btn { padding: 9px 12px; border-radius: 8px; border: 1px solid #2a4a6c; background: #1a3a5c; color: #fff; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .tool-btn.active { background: #d4af37; color: #0a1628; border-color: #d4af37; font-weight: 700; }
+  .tool-btn:disabled { opacity: .4; cursor: default; }
+  .swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+  .swatch.active { border-color: #fff; box-shadow: 0 0 0 2px #d4af37; }
+  .lbl { font-size: 12px; color: #888; }
+
+  /* Viewer */
+  #viewerWrap { background: #050b14; border-radius: 10px; overflow: auto; max-height: 72vh; position: relative; }
+  #stage { position: relative; margin: 12px auto; }
+  #stage canvas { display: block; position: absolute; left: 0; top: 0; }
+  #pdfCanvas { z-index: 1; }
+  #drawCanvas { z-index: 2; touch-action: none; cursor: crosshair; }
+  #emptyMsg { padding: 60px 20px; text-align: center; color: #888; font-size: 14px; }
+
+  /* Nav bar */
+  .navbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .navbar .nav-group { display: flex; gap: 6px; align-items: center; }
+  .page-ind { font-size: 14px; color: #fff; min-width: 92px; text-align: center; }
+  .zoom-ind { font-size: 14px; color: #fff; min-width: 52px; text-align: center; }
+  .page-jump { width: 64px; background: #0a1628; border: 1px solid #2a4a6c; color: #fff; border-radius: 8px; padding: 9px 6px; font-size: 14px; text-align: center; }
+
+  /* File info row */
+  .fileinfo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; font-size: 13px; }
+  .fileinfo .fname { color: #fff; font-weight: 600; word-break: break-all; }
+  .dirty { color: #fbbf24; font-weight: 700; }
+  .saved { color: #4ade80; font-weight: 700; }
+
+  /* Floating text input */
+  #textInputWrap { position: absolute; z-index: 5; display: none; }
+  #textInput { background: rgba(255,255,255,.95); color: #111; border: 2px solid #d4af37; border-radius: 6px; padding: 4px 8px; font-size: 16px; min-width: 160px; max-width: 320px; }
+  #textInputWrap .hint { font-size: 11px; color: #d4af37; text-shadow: 0 1px 2px #000; margin-top: 2px; }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+</head>
+<body>
+  <h1>✏️ Markup Studio</h1>
+  <div class="sub">Draw, write, highlight &amp; erase on PDF plans — like Bluebeam. <a href="index.html">← Back to Redline Robot</a></div>
+
+  <div class="card" id="openCard">
+    <h2>Open a PDF plan</h2>
+    <label class="dropzone" id="dropzone" for="pdfInput">📄 Tap to choose a PDF, or drag &amp; drop it here</label>
+    <input type="file" id="pdfInput" accept=".pdf,application/pdf">
+    <div class="status" id="libStatus"></div>
+    <div class="status" id="openStatus"></div>
+  </div>
+
+  <div class="card hidden" id="editorCard">
+    <div class="fileinfo">
+      <span class="fname" id="fileName"></span>
+      <span id="dirtyFlag"></span>
+    </div>
+
+    <div class="toolbar" style="margin-top:12px">
+      <div class="group" id="toolGroup">
+        <button class="tool-btn active" data-tool="pen">✏️ Pen</button>
+        <button class="tool-btn" data-tool="highlight">🖍️ Highlight</button>
+        <button class="tool-btn" data-tool="text">🔤 Text</button>
+        <button class="tool-btn" data-tool="eraser">🧽 Eraser</button>
+      </div>
+      <div class="group" id="colorGroup">
+        <span class="lbl">Color</span>
+        <button class="swatch active" data-color="#ff0000" style="background:#ff0000" title="Red"></button>
+        <button class="swatch" data-color="#2563eb" style="background:#2563eb" title="Blue"></button>
+        <button class="swatch" data-color="#111111" style="background:#111111" title="Black"></button>
+      </div>
+      <div class="group" id="sizeGroup">
+        <span class="lbl">Size</span>
+        <button class="tool-btn active" data-size="0">S</button>
+        <button class="tool-btn" data-size="1">M</button>
+        <button class="tool-btn" data-size="2">L</button>
+      </div>
+      <div class="group">
+        <button class="tool-btn" id="undoBtn" title="Undo (Ctrl+Z)">↩ Undo</button>
+        <button class="tool-btn" id="redoBtn" title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
+      </div>
+      <div class="group">
+        <button class="tool-btn" id="clearPageBtn">Clear page</button>
+        <button class="tool-btn" id="clearAllBtn">Clear all</button>
+      </div>
+    </div>
+
+    <div id="viewerWrap" style="margin-top:12px">
+      <div id="emptyMsg">Loading page…</div>
+      <div id="stage" class="hidden">
+        <canvas id="pdfCanvas"></canvas>
+        <canvas id="drawCanvas"></canvas>
+        <div id="textInputWrap">
+          <input id="textInput" type="text" placeholder="Type note, press Enter" autocomplete="off">
+          <div class="hint">Enter to place · Esc to cancel</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="navbar" style="margin-top:12px">
+      <div class="nav-group">
+        <button class="tool-btn" id="prevBtn">← Prev</button>
+        <span class="page-ind" id="pageInd">– / –</span>
+        <button class="tool-btn" id="nextBtn">Next →</button>
+        <input class="page-jump" id="pageJump" type="number" min="1" placeholder="Go to">
+      </div>
+      <div class="nav-group">
+        <button class="tool-btn" id="zoomOutBtn">−</button>
+        <span class="zoom-ind" id="zoomInd">100%</span>
+        <button class="tool-btn" id="zoomInBtn">+</button>
+        <button class="tool-btn" id="fitBtn">Fit width</button>
+      </div>
+    </div>
+
+    <button class="btn block" id="saveBtn" style="margin-top:14px">💾 Save marked-up PDF</button>
+    <div class="status" id="saveStatus"></div>
+  </div>
+
+<script>
+'use strict';
+/* ================= Markup Studio — all client-side =================
+   PDF.js renders pages; annotations live as vector strokes stored per page
+   in PDF-point coordinates (viewport at scale 1, top-left origin), so they
+   survive paging and zoom. Export flattens each page's annotation layer
+   into the original PDF as a PNG image via pdf-lib. */
+
+const $ = id => document.getElementById(id);
+const SIZES = [2, 4, 8];          // pen line width (points at scale 1)
+const TEXT_SIZES = [16, 22, 30];  // text font size (points at scale 1)
+const HL_MULT = 3;                // highlighter width = pen size x3
+const ERASER_R = 12;              // eraser radius (points at scale 1)
+
+const S = {
+  pdfDoc: null, pdfBytes: null, fileName: '', pageCount: 0,
+  pageNum: 1, fitScale: 1, zoomFactor: 1, renderScale: 1,
+  pages: {},           // pageNum -> { strokes: [], undo: [], redo: [] }
+  tool: 'pen', color: '#ff0000', sizeIdx: 0,
+  drawing: false, currentStroke: null, erasing: false, erasedInGesture: false,
+  dirty: false, rendering: false, pendingRender: false,
+  textAnchor: null,   // {x, y} in points, top-left anchor for pending text
+};
+
+function pageState(n) {
+  if (!S.pages[n]) S.pages[n] = { strokes: [], undo: [], redo: [] };
+  return S.pages[n];
+}
+function totalStrokes() {
+  return Object.values(S.pages).reduce((a, p) => a + p.strokes.length, 0);
+}
+
+/* ---------- library check ---------- */
+function libsReady() {
+  return typeof window.pdfjsLib !== 'undefined' && typeof window.PDFLib !== 'undefined';
+}
+window.addEventListener('load', () => {
+  const el = $('libStatus');
+  if (typeof window.pdfjsLib === 'undefined' || typeof window.PDFLib === 'undefined') {
+    el.innerHTML = '<span class="warn">⚠ PDF libraries failed to load (check internet connection). The editor needs CDN access.</span>';
+  } else {
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    el.textContent = '';
+  }
+});
+
+/* ---------- open PDF ---------- */
+$('pdfInput').addEventListener('change', e => {
+  if (e.target.files[0]) loadFile(e.target.files[0]);
+  e.target.value = '';
+});
+const dz = $('dropzone');
+['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => {
+  e.preventDefault(); dz.classList.add('dragging');
+}));
+['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => {
+  e.preventDefault(); dz.classList.remove('dragging');
+}));
+dz.addEventListener('drop', e => {
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) loadFile(f);
+});
+// Allow drop anywhere on the page too
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) loadFile(f);
+});
+
+async function loadFile(file) {
+  const st = $('openStatus');
+  if (!file.name.toLowerCase().endsWith('.pdf')) {
+    st.innerHTML = '<span class="warn">That is not a PDF — pick a .pdf file.</span>';
+    return;
+  }
+  if (!libsReady()) {
+    st.innerHTML = '<span class="warn">PDF libraries are not loaded yet — check your connection and try again.</span>';
+    return;
+  }
+  st.textContent = 'Opening ' + file.name + '…';
+  try {
+    const buf = await file.arrayBuffer();
+    S.pdfBytes = buf; // keep the original bytes for export
+    // Give PDF.js its own copy: it may detach/transfer the buffer.
+    const copy = new Uint8Array(buf.slice(0));
+    S.pdfDoc = await window.pdfjsLib.getDocument({ data: copy }).promise;
+    S.fileName = file.name;
+    S.pageCount = S.pdfDoc.numPages;
+    S.pageNum = 1; S.zoomFactor = 1; S.pages = {}; S.dirty = false;
+    $('fileName').textContent = file.name + '  (' + S.pageCount + (S.pageCount === 1 ? ' page)' : ' pages)');
+    $('editorCard').classList.remove('hidden');
+    $('openCard').classList.add('hidden');
+    $('pageJump').max = S.pageCount;
+    $('pageJump').placeholder = '1–' + S.pageCount;
+    updateDirty();
+    st.textContent = '';
+    await renderPage();
+    document.getElementById('editorCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (err) {
+    st.innerHTML = '<span class="warn">Could not open that PDF: ' + err.message + '</span>';
+  }
+}
+
+/* ---------- rendering ---------- */
+const pdfCanvas = $('pdfCanvas');
+const drawCanvas = $('drawCanvas');
+const pdfCtx = pdfCanvas.getContext('2d');
+const drawCtx = drawCanvas.getContext('2d');
+
+async function renderPage() {
+  if (!S.pdfDoc || S.rendering) { S.pendingRender = true; return; }
+  S.rendering = true;
+  try {
+    const page = await S.pdfDoc.getPage(S.pageNum);
+    const v1 = page.getViewport({ scale: 1 });
+    const wrapW = $('viewerWrap').clientWidth - 24; // stage margin
+    S.fitScale = Math.max(0.2, wrapW / v1.width);
+    S.renderScale = S.fitScale * S.zoomFactor;
+    const viewport = page.getViewport({ scale: S.renderScale });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    // Size the stage + both canvases to the displayed page
+    const stage = $('stage');
+    stage.style.width = viewport.width + 'px';
+    stage.style.height = viewport.height + 'px';
+    stage.classList.remove('hidden');
+    $('emptyMsg').classList.add('hidden');
+    for (const [cv, ctx] of [[pdfCanvas, pdfCtx], [drawCanvas, drawCtx]]) {
+      cv.width = Math.round(viewport.width * dpr);
+      cv.height = Math.round(viewport.height * dpr);
+      cv.style.width = viewport.width + 'px';
+      cv.style.height = viewport.height + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    await page.render({ canvasContext: pdfCtx, viewport }).promise;
+    redrawOverlay();
+    $('pageInd').textContent = 'Page ' + S.pageNum + ' / ' + S.pageCount;
+    $('zoomInd').textContent = Math.round(S.zoomFactor * 100) + '%';
+    $('prevBtn').disabled = S.pageNum <= 1;
+    $('nextBtn').disabled = S.pageNum >= S.pageCount;
+    $('pageJump').value = S.pageNum;
+  } catch (err) {
+    $('saveStatus').innerHTML = '<span class="warn">Page render failed: ' + err.message + '</span>';
+  } finally {
+    S.rendering = false;
+    if (S.pendingRender) { S.pendingRender = false; renderPage(); }
+  }
+}
+
+function drawStroke(ctx, st, scale) {
+  if (st.tool === 'text') {
+    ctx.save();
+    ctx.font = st.size * scale + 'px -apple-system, sans-serif';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = st.color;
+    ctx.fillText(st.text, st.x * scale, st.y * scale);
+    ctx.restore();
+    return;
+  }
+  if (!st.points || st.points.length < 1) return;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  if (st.tool === 'highlight') {
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = '#ffeb00';
+    ctx.lineWidth = st.size * HL_MULT * scale;
+  } else {
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = st.color;
+    ctx.lineWidth = st.size * scale;
+  }
+  ctx.beginPath();
+  ctx.moveTo(st.points[0][0] * scale, st.points[0][1] * scale);
+  for (let i = 1; i < st.points.length; i++) {
+    ctx.lineTo(st.points[i][0] * scale, st.points[i][1] * scale);
+  }
+  // A single tap still leaves a visible dot
+  if (st.points.length === 1) {
+    ctx.lineTo(st.points[0][0] * scale + 0.01, st.points[0][1] * scale + 0.01);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function redrawOverlay() {
+  const w = drawCanvas.style.width, h = drawCanvas.style.height;
+  drawCtx.setTransform(Math.min(window.devicePixelRatio || 1, 2), 0, 0,
+                       Math.min(window.devicePixelRatio || 1, 2), 0, 0);
+  drawCtx.clearRect(0, 0, parseFloat(w), parseFloat(h));
+  const ps = pageState(S.pageNum);
+  for (const st of ps.strokes) drawStroke(drawCtx, st, S.renderScale);
+  if (S.currentStroke) drawStroke(drawCtx, S.currentStroke, S.renderScale);
+}
+
+/* Render one page's annotations to an offscreen canvas at export scale.
+   Used by Save; scale = pixels per PDF point (2 = 2x for crisp print). */
+async function renderAnnotationsImage(pageNum, scale) {
+  const page = await S.pdfDoc.getPage(pageNum);
+  const v1 = page.getViewport({ scale: 1 });
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(v1.width * scale));
+  cv.height = Math.max(1, Math.round(v1.height * scale));
+  const ctx = cv.getContext('2d');
+  for (const st of pageState(pageNum).strokes) drawStroke(ctx, st, scale);
+  return cv;
+}
+
+/* ---------- pointer drawing ---------- */
+function canvasPoint(e) {
+  const r = drawCanvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) / S.renderScale,
+    y: (e.clientY - r.top) / S.renderScale,
+    cssX: e.clientX - r.left,
+    cssY: e.clientY - r.top,
+  };
+}
+
+drawCanvas.addEventListener('pointerdown', e => {
+  if (!S.pdfDoc) return;
+  e.preventDefault();
+  // Committing a pending text note first: tapping elsewhere places it
+  // instead of discarding what was typed.
+  if (S.textAnchor) commitText();
+  const p = canvasPoint(e);
+  if (S.tool === 'text') {
+    openTextInput(p);
+    return;
+  }
+  drawCanvas.setPointerCapture(e.pointerId);
+  if (S.tool === 'eraser') {
+    S.erasing = true; S.erasedInGesture = false;
+    eraseAt(p.x, p.y);
+    return;
+  }
+  S.drawing = true;
+  const size = SIZES[S.sizeIdx];
+  S.currentStroke = {
+    tool: S.tool, color: S.color, size,
+    points: [[p.x, p.y]],
+  };
+});
+
+drawCanvas.addEventListener('pointermove', e => {
+  if (!S.pdfDoc) return;
+  const p = canvasPoint(e);
+  if (S.erasing) { eraseAt(p.x, p.y); return; }
+  if (!S.drawing || !S.currentStroke) return;
+  const pts = S.currentStroke.points;
+  const last = pts[pts.length - 1];
+  const dx = p.x - last[0], dy = p.y - last[1];
+  if (dx * dx + dy * dy < 2.25) return; // ~1.5pt min spacing
+  pts.push([p.x, p.y]);
+  redrawOverlay();
+});
+
+function endStroke(e) {
+  if (S.erasing) { S.erasing = false; return; }
+  if (!S.drawing || !S.currentStroke) return;
+  S.drawing = false;
+  const ps = pageState(S.pageNum);
+  pushUndo(S.pageNum);
+  ps.strokes.push(S.currentStroke);
+  S.currentStroke = null;
+  markDirty();
+  redrawOverlay();
+}
+drawCanvas.addEventListener('pointerup', endStroke);
+drawCanvas.addEventListener('pointercancel', () => {
+  S.drawing = false; S.erasing = false; S.currentStroke = null; redrawOverlay();
+});
+
+/* ---------- eraser: removes whole strokes it touches ---------- */
+function eraseAt(x, y) {
+  const ps = pageState(S.pageNum);
+  const r = ERASER_R;
+  const hit = ps.strokes.filter(st => strokeHit(st, x, y, r));
+  if (!hit.length) return;
+  if (!S.erasedInGesture) { pushUndo(S.pageNum); S.erasedInGesture = true; }
+  ps.strokes = ps.strokes.filter(st => !hit.includes(st));
+  markDirty();
+  redrawOverlay();
+}
+function strokeHit(st, x, y, r) {
+  if (st.tool === 'text') {
+    // Approximate text box: width from canvas measure, height = font size
+    drawCtx.save();
+    drawCtx.font = st.size + 'px -apple-system, sans-serif';
+    const w = drawCtx.measureText(st.text).width;
+    drawCtx.restore();
+    return x >= st.x - r && x <= st.x + w + r && y >= st.y - r && y <= st.y + st.size * 1.2 + r;
+  }
+  const rr = r + (st.tool === 'highlight' ? st.size * HL_MULT / 2 : st.size / 2);
+  for (const [px, py] of (st.points || [])) {
+    const dx = px - x, dy = py - y;
+    if (dx * dx + dy * dy <= rr * rr) return true;
+  }
+  return false;
+}
+
+/* ---------- text notes ---------- */
+const textWrap = $('textInputWrap');
+const textInput = $('textInput');
+function openTextInput(p) {
+  S.textAnchor = { x: p.x, y: p.y };
+  textWrap.style.display = 'block';
+  textWrap.style.left = Math.min(p.cssX, drawCanvas.clientWidth - 180) + 'px';
+  textWrap.style.top = Math.min(p.cssY, drawCanvas.clientHeight - 60) + 'px';
+  textInput.style.fontSize = Math.max(13, TEXT_SIZES[S.sizeIdx] * S.renderScale * 0.7) + 'px';
+  textInput.value = '';
+  textInput.focus();
+}
+function hideTextInput() {
+  textWrap.style.display = 'none';
+  S.textAnchor = null;
+}
+function commitText() {
+  if (!S.textAnchor) return;
+  const txt = textInput.value.trim();
+  const anchor = S.textAnchor;
+  hideTextInput();
+  if (!txt) return;
+  pushUndo(S.pageNum);
+  pageState(S.pageNum).strokes.push({
+    tool: 'text', color: S.color, size: TEXT_SIZES[S.sizeIdx],
+    x: anchor.x, y: anchor.y, text: txt,
+  });
+  markDirty();
+  redrawOverlay();
+}
+textInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); commitText(); }
+  else if (e.key === 'Escape') { hideTextInput(); }
+  e.stopPropagation();
+});
+textInput.addEventListener('blur', () => { if (S.textAnchor) commitText(); });
+
+/* ---------- undo / redo (per page, snapshot based) ---------- */
+function pushUndo(n) {
+  const ps = pageState(n);
+  ps.undo.push(JSON.parse(JSON.stringify(ps.strokes)));
+  if (ps.undo.length > 50) ps.undo.shift();
+  ps.redo = [];
+}
+function doUndo() {
+  const ps = pageState(S.pageNum);
+  if (!ps.undo.length) return;
+  ps.redo.push(JSON.parse(JSON.stringify(ps.strokes)));
+  ps.strokes = ps.undo.pop();
+  markDirty();
+  redrawOverlay();
+}
+function doRedo() {
+  const ps = pageState(S.pageNum);
+  if (!ps.redo.length) return;
+  ps.undo.push(JSON.parse(JSON.stringify(ps.strokes)));
+  ps.strokes = ps.redo.pop();
+  markDirty();
+  redrawOverlay();
+}
+$('undoBtn').addEventListener('click', doUndo);
+$('redoBtn').addEventListener('click', doRedo);
+
+/* ---------- clear ---------- */
+$('clearPageBtn').addEventListener('click', () => {
+  const ps = pageState(S.pageNum);
+  if (!ps.strokes.length) return;
+  if (!confirm('Clear all markups on page ' + S.pageNum + '?')) return;
+  pushUndo(S.pageNum);
+  ps.strokes = [];
+  markDirty();
+  redrawOverlay();
+});
+$('clearAllBtn').addEventListener('click', () => {
+  if (!totalStrokes()) return;
+  if (!confirm('Clear ALL markups on ALL pages? This cannot be undone except with Undo per page.')) return;
+  for (const n of Object.keys(S.pages)) {
+    if (S.pages[n].strokes.length) { pushUndo(+n); S.pages[n].strokes = []; }
+  }
+  markDirty();
+  redrawOverlay();
+});
+
+/* ---------- toolbar state ---------- */
+$('toolGroup').addEventListener('click', e => {
+  const b = e.target.closest('[data-tool]');
+  if (!b) return;
+  S.tool = b.dataset.tool;
+  document.querySelectorAll('#toolGroup .tool-btn').forEach(x =>
+    x.classList.toggle('active', x === b));
+  drawCanvas.style.cursor = S.tool === 'eraser' ? 'cell' : 'crosshair';
+});
+$('colorGroup').addEventListener('click', e => {
+  const b = e.target.closest('[data-color]');
+  if (!b) return;
+  S.color = b.dataset.color;
+  document.querySelectorAll('#colorGroup .swatch').forEach(x =>
+    x.classList.toggle('active', x === b));
+});
+$('sizeGroup').addEventListener('click', e => {
+  const b = e.target.closest('[data-size]');
+  if (!b) return;
+  S.sizeIdx = +b.dataset.size;
+  document.querySelectorAll('#sizeGroup .tool-btn').forEach(x =>
+    x.classList.toggle('active', x === b));
+});
+
+/* ---------- navigation & zoom ---------- */
+function goToPage(n) {
+  n = Math.max(1, Math.min(S.pageCount, n));
+  if (n === S.pageNum) return;
+  if (S.textAnchor) commitText(); // keep a typed note on its page
+  S.pageNum = n;
+  renderPage();
+}
+$('prevBtn').addEventListener('click', () => goToPage(S.pageNum - 1));
+$('nextBtn').addEventListener('click', () => goToPage(S.pageNum + 1));
+$('pageJump').addEventListener('change', e => {
+  const n = parseInt(e.target.value, 10);
+  if (n) goToPage(n);
+  e.target.value = S.pageNum;
+});
+function setZoom(f) {
+  S.zoomFactor = Math.max(0.25, Math.min(4, f));
+  renderPage();
+}
+$('zoomInBtn').addEventListener('click', () => setZoom(S.zoomFactor * 1.25));
+$('zoomOutBtn').addEventListener('click', () => setZoom(S.zoomFactor / 1.25));
+$('fitBtn').addEventListener('click', () => setZoom(1));
+
+document.addEventListener('keydown', e => {
+  if (!S.pdfDoc) return;
+  const typing = /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) doRedo(); else doUndo();
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+    e.preventDefault(); doRedo(); return;
+  }
+  if (typing) return;
+  if (e.key === 'ArrowRight') goToPage(S.pageNum + 1);
+  if (e.key === 'ArrowLeft') goToPage(S.pageNum - 1);
+});
+window.addEventListener('resize', () => {
+  if (S.pdfDoc && S.zoomFactor === 1) renderPage();
+});
+window.addEventListener('beforeunload', e => {
+  if (S.dirty) { e.preventDefault(); e.returnValue = ''; }
+});
+
+/* ---------- dirty flag ---------- */
+function markDirty() {
+  S.dirty = true;
+  updateDirty();
+}
+function updateDirty() {
+  const el = $('dirtyFlag');
+  if (!S.pdfDoc) { el.textContent = ''; return; }
+  el.innerHTML = S.dirty
+    ? '<span class="dirty">● Unsaved changes</span>'
+    : '<span class="saved">✓ Saved</span>';
+}
+
+/* ---------- save / export ---------- */
+$('saveBtn').addEventListener('click', async () => {
+  const st = $('saveStatus');
+  if (!S.pdfDoc || !S.pdfBytes) return;
+  if (!totalStrokes()) {
+    st.innerHTML = '<span class="warn">Nothing to save — draw something first.</span>';
+    return;
+  }
+  if (!libsReady()) {
+    st.innerHTML = '<span class="warn">PDF libraries are not loaded — check your connection.</span>';
+    return;
+  }
+  st.textContent = 'Flattening markups into the PDF…';
+  $('saveBtn').disabled = true;
+  try {
+    const { PDFDocument, degrees } = window.PDFLib;
+    const out = await PDFDocument.load(S.pdfBytes.slice(0));
+    const pages = out.getPages();
+    for (let i = 0; i < pages.length; i++) {
+      const n = i + 1;
+      if (!pageState(n).strokes.length) continue;
+      const cv = await renderAnnotationsImage(n, 2); // 2x for crisp print
+      const pngBytes = await fetch(cv.toDataURL('image/png')).then(r => r.arrayBuffer());
+      const img = await out.embedPng(pngBytes);
+      const page = pages[i];
+      const W = page.getWidth(), H = page.getHeight();
+      const rot = (page.getRotation().angle || 0) % 360;
+      // The overlay image is in displayed (viewport) orientation; rotate it
+      // back into page space so it lands correctly on rotated pages.
+      if (rot === 0) {
+        page.drawImage(img, { x: 0, y: 0, width: W, height: H });
+      } else if (rot === 90) {
+        page.drawImage(img, { x: W, y: 0, width: H, height: W, rotate: degrees(90) });
+      } else if (rot === 180) {
+        page.drawImage(img, { x: W, y: H, width: W, height: H, rotate: degrees(180) });
+      } else if (rot === 270) {
+        page.drawImage(img, { x: 0, y: H, width: H, height: W, rotate: degrees(-90) });
+      } else {
+        page.drawImage(img, { x: 0, y: 0, width: W, height: H });
+      }
+    }
+    const bytes = await out.save();
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = S.fileName.replace(/\.pdf$/i, '') + '-marked.pdf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    S.dirty = false;
+    updateDirty();
+    st.innerHTML = '<span class="ok">✓ Saved — ' + a.download + ' downloaded. Markups are flattened into the PDF and visible in any viewer.</span>';
+  } catch (err) {
+    st.innerHTML = '<span class="warn">Save failed: ' + err.message + '</span>';
+  } finally {
+    $('saveBtn').disabled = false;
+  }
+});
+</script>
+</body>
+</html>

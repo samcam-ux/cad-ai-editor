@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>CAD AI Editor</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, sans-serif; background: #0a1628; color: #fff; padding: 16px; max-width: 600px; margin: 0 auto; }
+  h1 { color: #d4af37; font-size: 24px; margin-bottom: 4px; }
+  .sub { color: #888; font-size: 13px; margin-bottom: 20px; }
+  .card { background: #132540; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+  .card h2 { font-size: 16px; margin-bottom: 10px; color: #d4af37; }
+  input[type=file] { display: none; }
+  .upload-btn { display: block; background: #1a3a5c; border: 2px dashed #d4af37; border-radius: 12px; padding: 32px 16px; text-align: center; cursor: pointer; font-size: 16px; }
+  .btn { display: block; width: 100%; background: #d4af37; color: #0a1628; border: none; border-radius: 10px; padding: 14px; font-size: 16px; font-weight: 700; cursor: pointer; margin-top: 10px; }
+  .btn:disabled { opacity: .4; }
+  .btn.secondary { background: #1a3a5c; color: #fff; }
+  .edit-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .edit-row input, .edit-row select { flex: 1; background: #0a1628; border: 1px solid #2a4a6c; color: #fff; border-radius: 8px; padding: 10px; font-size: 14px; }
+  .status { font-size: 13px; color: #888; margin-top: 8px; }
+  .ok { color: #4ade80; }
+  .hidden { display: none; }
+  #layoutList { max-height: 200px; overflow-y: auto; }
+  .layout-item { padding: 8px; border-bottom: 1px solid #1a3a5c; font-size: 14px; }
+  /* 3D Scan */
+  #scanViewer { width: 100%; height: 340px; border-radius: 10px; background: #050b14; position: relative; overflow: hidden; touch-action: none; }
+  #scanViewer canvas { display: block; }
+  .scan-tips { font-size: 13px; color: #aaa; margin: 8px 0 12px; padding-left: 20px; }
+  .scan-tips li { margin-bottom: 5px; }
+  .scan-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .scan-row label.btn, .scan-row button.btn { margin-top: 0; }
+  .scan-row input { flex: 1; background: #0a1628; border: 1px solid #2a4a6c; color: #fff; border-radius: 8px; padding: 12px; font-size: 14px; min-width: 0; }
+  .scan-mode { display: flex; gap: 8px; margin: 10px 0; }
+  .scan-mode button { flex: 1; padding: 11px 4px; border-radius: 8px; border: 1px solid #2a4a6c; background: #1a3a5c; color: #fff; font-size: 13px; cursor: pointer; }
+  .scan-mode button.active { background: #d4af37; color: #0a1628; border-color: #d4af37; font-weight: 700; }
+  .progress-wrap { background: #0a1628; border-radius: 8px; height: 10px; margin-top: 8px; overflow: hidden; }
+  .progress-bar { height: 100%; background: #d4af37; width: 0%; transition: width .5s; }
+  #measureLabel { position: absolute; background: rgba(10,22,40,.92); border: 1px solid #d4af37; color: #d4af37; padding: 4px 10px; border-radius: 8px; font-size: 13px; font-weight: 700; pointer-events: none; transform: translate(-50%,-140%); display: none; white-space: nowrap; z-index: 5; }
+  .warn { color: #fbbf24; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+  <h1>CAD AI Editor</h1>
+  <div class="sub">AI-powered redline → CAD revisions</div>
+
+  <div class="card" id="markup">
+    <h2>✏️ Markup PDF</h2>
+    <div class="sub">Open a PDF plan, draw, write, highlight &amp; erase — like Bluebeam</div>
+    <a class="btn" style="text-align:center;text-decoration:none;" href="markup.html">✏️ Open Markup Studio</a>
+  </div>
+
+  <div class="card" id="step1">
+    <h2>1. Upload DWG / DXF</h2>
+    <label class="upload-btn" for="fileInput">📐 Tap to choose file</label>
+    <input type="file" id="fileInput" accept=".dwg,.dxf">
+    <div class="status" id="uploadStatus"></div>
+  </div>
+
+  <div class="card hidden" id="step2b">
+    <h2>2b. Upload redline PDF (optional)</h2>
+    <label class="upload-btn" for="redlineInput">📝 Tap to choose redline PDF</label>
+    <input type="file" id="redlineInput" accept=".pdf">
+    <div class="status" id="redlineStatus"></div>
+    <div id="analysisResult"></div>
+  </div>
+
+  <div class="card hidden" id="step2">
+    <h2>2. Layouts in file</h2>
+    <div id="layoutList"></div>
+  </div>
+
+  <div class="card hidden" id="step3">
+    <h2>3. Add AI edits</h2>
+    <div id="editList"></div>
+    <div class="edit-row">
+      <select id="editAction">
+        <option value="add_text">Add text</option>
+        <option value="add_line">Add line</option>
+        <option value="mask_area">Mask area</option>
+        <option value="delete_layout">Delete sheet</option>
+      </select>
+    </div>
+    <div class="edit-row">
+      <input id="editLayout" placeholder="Layout name">
+      <input id="editText" placeholder="Text or coords">
+    </div>
+    <button class="btn secondary" onclick="addEdit()">+ Add edit</button>
+    <button class="btn" id="applyBtn" onclick="applyEdits()">Apply all edits</button>
+    <div class="status" id="applyStatus"></div>
+  </div>
+
+  <div class="card hidden" id="step4">
+    <h2>4. Download</h2>
+    <a id="dlLink" class="btn" style="text-align:center;text-decoration:none;" href="#">⬇ Download revised DXF</a>
+  </div>
+
+  <div class="card" id="upwork">
+    <h2>💼 Upwork Jobs</h2>
+    <div class="sub">Find CAD jobs → AI proposals → deliver via Upwork</div>
+    <div class="edit-row">
+      <input id="uwKeywords" placeholder="Keywords" value="AutoCAD drafting architectural plans" style="flex:2">
+      <input id="uwLimit" placeholder="#" value="10" style="flex:0.5">
+    </div>
+    <button class="btn secondary" onclick="upworkSearch()">🔍 Get search task</button>
+    <div class="status" id="uwSearchStatus"></div>
+    <div id="uwTask" style="margin-top:10px;font-size:12px;color:#888;white-space:pre-wrap;max-height:200px;overflow-y:auto;"></div>
+
+    <div style="margin-top:16px">
+      <h2 style="font-size:14px">Generate proposal</h2>
+      <div class="edit-row">
+        <input id="uwJobUrl" placeholder="Job URL">
+      </div>
+      <div class="edit-row">
+        <input id="uwJobTitle" placeholder="Job title">
+        <input id="uwBudget" placeholder="Client budget $">
+      </div>
+      <div class="status" style="font-size:12px">Bid auto-set to 30% below budget</div>
+      <button class="btn secondary" onclick="upworkProposal()">✉️ Generate proposal</button>
+      <div class="status" id="uwProposalStatus"></div>
+      <div id="uwCoverLetter" style="margin-top:8px;font-size:13px;background:#0a1628;padding:10px;border-radius:8px;white-space:pre-wrap;"></div>
+    </div>
+
+    <div style="margin-top:16px">
+      <h2 style="font-size:14px">Send deliverable to client</h2>
+      <div class="edit-row">
+        <input id="uwContract" placeholder="Contract ID or URL">
+      </div>
+      <div class="edit-row">
+        <input id="uwMessage" placeholder="Message to client">
+      </div>
+      <button class="btn secondary" onclick="upworkSend()">📤 Get send task</button>
+      <div class="status" id="uwSendStatus"></div>
+    </div>
+  </div>
+
+  <div class="card" id="scan">
+    <h2>📸 3D Scan</h2>
+    <div class="sub">Walk the room, snap photos, get a measured 3D model</div>
+    <ol class="scan-tips">
+      <li>Take <b>20–60 photos</b> walking slowly around the room (10 minimum).</li>
+      <li>Keep <b>60–70% overlap</b> between consecutive shots.</li>
+      <li>Good, even light. Avoid mirrors and blank white walls.</li>
+      <li>Include a <b>tape-measured reference</b> (e.g. a doorway): you'll tap its two ends in the viewer and enter the meters.</li>
+    </ol>
+    <div class="scan-row">
+      <label class="btn secondary" for="scanCamera" style="text-align:center">📷 Take photos</label>
+      <label class="btn secondary" for="scanLibrary" style="text-align:center">🖼 Photo library</label>
+    </div>
+    <input type="file" id="scanCamera" accept="image/*" capture="environment" multiple>
+    <input type="file" id="scanLibrary" accept="image/*" multiple>
+    <div class="status" id="scanUploadStatus"></div>
+    <div id="scanProgress" class="hidden">
+      <div class="status" id="scanProgressMsg">Working…</div>
+      <div class="progress-wrap"><div class="progress-bar" id="scanProgressBar"></div></div>
+    </div>
+    <div id="scanViewerWrap" class="hidden" style="margin-top:12px">
+      <div id="scanViewer"><div id="measureLabel"></div></div>
+      <div class="scan-mode">
+        <button id="modeMeasure" class="active">📏 Measure</button>
+        <button id="modeScale">⚖️ Set scale</button>
+        <button id="btnTopView">⬒ Top view</button>
+      </div>
+      <div class="scan-row hidden" id="scaleRow">
+        <input id="scaleMeters" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="Meters between the 2 tapped points">
+        <button class="btn secondary" id="btnApplyScale" style="flex:0 0 auto">Apply</button>
+      </div>
+      <div class="status" id="scanScaleStatus">Scale not set — tap ⚖️, tap two points a known distance apart, enter the meters.</div>
+      <button class="btn secondary" id="btnShare">🔗 Copy share link</button>
+      <div class="status" id="scanShareStatus"></div>
+    </div>
+    <div class="status warn hidden" id="scanEngineNote"></div>
+  </div>
+
+<script>
+let jobId = null;
+let edits = [];
+
+document.getElementById('fileInput').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const st = document.getElementById('uploadStatus');
+  st.textContent = 'Uploading...';
+  const fd = new FormData();
+  fd.append('file', f);
+  try {
+    const r = await fetch('/api/upload', { method: 'POST', body: fd });
+    const d = await r.json();
+    jobId = d.job_id;
+    st.innerHTML = '<span class="ok">✓ ' + d.filename + '</span>';
+    loadLayouts();
+  } catch (err) { st.textContent = 'Upload failed: ' + err; }
+});
+
+async function loadLayouts() {
+  const r = await fetch('/api/layouts/' + jobId);
+  const d = await r.json();
+  const el = document.getElementById('layoutList');
+  el.innerHTML = d.layouts.map(l =>
+    `<div class="layout-item">${l.name} <span style="color:#888">(${l.entity_count})</span></div>`
+  ).join('');
+  document.getElementById('step2').classList.remove('hidden');
+  document.getElementById('step2b').classList.remove('hidden');
+  document.getElementById('step3').classList.remove('hidden');
+}
+
+document.getElementById('redlineInput').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f || !jobId) return;
+  const st = document.getElementById('redlineStatus');
+  st.textContent = 'Analyzing redlines...';
+  const fd = new FormData();
+  fd.append('file', f);
+  try {
+    const r = await fetch('/api/analyze/' + jobId, { method: 'POST', body: fd });
+    const d = await r.json();
+    st.innerHTML = '<span class="ok">✓ ' + d.summary + '</span>';
+    // Show proposed edits with approve buttons
+    let html = '<div style="margin-top:10px">';
+    d.proposed_edits.forEach((edit, i) => {
+      html += `<div class="layout-item">
+        <b>${edit.action}</b> → ${edit.layout || ''}<br>
+        <span style="color:#888;font-size:12px">${(edit.reason||'').substring(0,60)}</span>
+        <span style="color:${edit.confidence==='high'?'#4ade80':edit.confidence==='medium'?'#fbbf24':'#f87171'}"> [${edit.confidence}]</span>
+        <button onclick='approveEdit(${JSON.stringify(edit).replace(/'/g,"&#39;")})' style="float:right;background:#4ade80;border:none;border-radius:6px;padding:4px 10px;">Approve</button>
+      </div>`;
+    });
+    if (d.needs_human.length) {
+      html += '<div style="margin-top:8px;color:#fbbf24;font-size:13px">⚠ Needs your review:</div>';
+      d.needs_human.forEach(f => {
+        html += `<div class="layout-item" style="color:#fbbf24">${(f.reason||'').substring(0,70)}</div>`;
+      });
+    }
+    html += '</div><button class="btn" onclick="approveAll()">Approve all high-confidence</button>';
+    document.getElementById('analysisResult').innerHTML = html;
+    window._proposedEdits = d.proposed_edits;
+  } catch (err) { st.textContent = 'Analysis failed: ' + err; }
+});
+
+function approveEdit(edit) {
+  // Convert to editor format (strip metadata)
+  const clean = { action: edit.action, layout: edit.layout };
+  if (edit.text) { clean.text = edit.text; clean.x = edit.x || 0; clean.y = edit.y || 0; }
+  if (edit.from) clean.from = edit.from;
+  if (edit.to) clean.to = edit.to;
+  if (edit.rect) clean.rect = edit.rect;
+  edits.push(clean);
+  renderEdits();
+}
+
+function approveAll() {
+  (window._proposedEdits || [])
+    .filter(e => e.confidence === 'high' && !e.needs_coord_mapping)
+    .forEach(approveEdit);
+}
+
+function addEdit() {
+  const action = document.getElementById('editAction').value;
+  const layout = document.getElementById('editLayout').value;
+  const text = document.getElementById('editText').value;
+  if (!layout) { alert('Enter a layout name'); return; }
+  const edit = { action, layout };
+  // Simple parsing: "text,x,y" or "x1,y1,x2,y2"
+  const parts = text.split(',').map(s => s.trim());
+  if (action === 'add_text') {
+    edit.text = parts[0] || 'NOTE';
+    edit.x = parseFloat(parts[1]) || 0;
+    edit.y = parseFloat(parts[2]) || 0;
+  } else if (action === 'add_line' && parts.length >= 4) {
+    edit.from = [parseFloat(parts[0]), parseFloat(parts[1])];
+    edit.to = [parseFloat(parts[2]), parseFloat(parts[3])];
+  } else if (action === 'mask_area' && parts.length >= 4) {
+    edit.rect = parts.slice(0,4).map(Number);
+  }
+  edits.push(edit);
+  renderEdits();
+  document.getElementById('editText').value = '';
+}
+
+function renderEdits() {
+  document.getElementById('editList').innerHTML = edits.map((e,i) =>
+    `<div class="layout-item">${i+1}. ${e.action} → ${e.layout}
+     <a href="#" onclick="edits.splice(${i},1);renderEdits();return false;" style="color:#f87171">✕</a></div>`
+  ).join('');
+}
+
+async function applyEdits() {
+  const st = document.getElementById('applyStatus');
+  st.textContent = 'Applying...';
+  try {
+    const r = await fetch('/api/apply', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ job_id: jobId, edits })
+    });
+    const d = await r.json();
+    const ok = d.results.filter(x => x.status === 'ok').length;
+    st.innerHTML = `<span class="ok">✓ ${ok}/${d.results.length} edits applied</span>`;
+    document.getElementById('dlLink').href = d.download_url;
+    document.getElementById('step4').classList.remove('hidden');
+  } catch (err) { st.textContent = 'Failed: ' + err; }
+}
+
+function authHeader() {
+  const t = localStorage.getItem('cad_token');
+  return t ? { 'Authorization': 'Bearer ' + t } : {};
+}
+
+async function upworkSearch() {
+  const kw = document.getElementById('uwKeywords').value;
+  const limit = parseInt(document.getElementById('uwLimit').value) || 10;
+  const st = document.getElementById('uwSearchStatus');
+  st.textContent = 'Generating search task...';
+  try {
+    const r = await fetch('/api/upwork/search-task', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json', ...authHeader()},
+      body: JSON.stringify({ keywords: kw, limit })
+    });
+    const d = await r.json();
+    document.getElementById('uwTask').textContent = d.task;
+    st.innerHTML = '<span class="ok">✓ Copy this into a logged-in Upwork browser session</span>';
+  } catch (err) { st.textContent = 'Failed: ' + err; }
+}
+
+async function upworkProposal() {
+  const st = document.getElementById('uwProposalStatus');
+  st.textContent = 'Generating...';
+  try {
+    const r = await fetch('/api/upwork/proposal', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json', ...authHeader()},
+      body: JSON.stringify({
+        job_id: 'manual',
+        job_title: document.getElementById('uwJobTitle').value,
+        job_url: document.getElementById('uwJobUrl').value,
+        budget: document.getElementById('uwBudget').value,
+      })
+    });
+    const d = await r.json();
+    document.getElementById('uwCoverLetter').textContent = d.cover_letter;
+    document.getElementById('uwTask').textContent = d.browser_task;
+    const bidInfo = d.auto_bid ? ` (auto: ${d.bid_amount}, ${d.discount})` : ` (${d.bid_amount})`;
+    st.innerHTML = `<span class="ok">✓ Proposal ready${bidInfo} — review then execute browser task</span>`;
+  } catch (err) { st.textContent = 'Failed: ' + err; }
+}
+
+async function upworkSend() {
+  const st = document.getElementById('uwSendStatus');
+  st.textContent = 'Generating...';
+  try {
+    const r = await fetch('/api/upwork/send-deliverable', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json', ...authHeader()},
+      body: JSON.stringify({
+        contract_id: document.getElementById('uwContract').value,
+        file_job_id: jobId,
+        message: document.getElementById('uwMessage').value,
+      })
+    });
+    const d = await r.json();
+    document.getElementById('uwTask').textContent = d.task;
+    st.innerHTML = '<span class="ok">✓ Send task ready — execute in Upwork browser session</span>';
+  } catch (err) { st.textContent = 'Failed: ' + err; }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+
+/* ============ 3D Scan ============ */
+const S = {
+  jobId: null, poll: null,
+  scaleSet: false, mode: 'measure', clicks: [],
+  three: null,
+};
+const $ = id => document.getElementById(id);
+function sAuth() { const t = localStorage.getItem('cad_token'); return t ? { 'Authorization': 'Bearer ' + t } : {}; }
+
+/* ---------- upload ---------- */
+$('scanCamera').addEventListener('change', e => { handleScanFiles(e.target.files); e.target.value = ''; });
+$('scanLibrary').addEventListener('change', e => { handleScanFiles(e.target.files); e.target.value = ''; });
+
+async function handleScanFiles(list) {
+  const files = [...(list || [])].filter(f => /\.(jpe?g|png)$/i.test(f.name));
+  const st = $('scanUploadStatus');
+  if (files.length < 10 || files.length > 80) {
+    st.innerHTML = '<span class="warn">Need 10–80 JPG/PNG photos (you picked ' + files.length + ').</span>';
+    return;
+  }
+  st.textContent = 'Uploading ' + files.length + ' photos…';
+  $('scanProgress').classList.remove('hidden');
+  $('scanViewerWrap').classList.add('hidden');
+  setProgress(2, 'Uploading photos…');
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f, f.name));
+  try {
+    const r = await fetch('/api/scan/upload', { method: 'POST', headers: sAuth(), body: fd });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Upload failed');
+    S.jobId = d.job_id;
+    S.scaleSet = false;
+    st.innerHTML = '<span class="ok">✓ ' + d.photo_count + ' photos uploaded (' + d.credits_used + ' credits)</span>';
+    pollScan();
+  } catch (err) {
+    st.textContent = 'Upload failed: ' + err.message;
+    $('scanProgress').classList.add('hidden');
+  }
+}
+
+function setProgress(pct, msg) {
+  $('scanProgressBar').style.width = pct + '%';
+  if (msg) $('scanProgressMsg').textContent = msg;
+}
+
+async function pollScan() {
+  clearInterval(S.poll);
+  const tick = async () => {
+    try {
+      const r = await fetch('/api/scan/' + S.jobId + '/status', { headers: sAuth() });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || 'status failed');
+      if (d.engine == null) {
+        const n = $('scanEngineNote');
+        n.classList.remove('hidden');
+        n.textContent = '⚠ 3D engine not installed on this server — this scan cannot complete. See SCAN-FEATURE.md.';
+      }
+      S.scaleSet = !!d.scale_set;
+      updateScaleStatus();
+      if (d.status === 'ready') {
+        clearInterval(S.poll);
+        setProgress(100, 'Ready — ' + (d.point_count || 0).toLocaleString() + ' points');
+        $('scanViewerWrap').classList.remove('hidden');
+        await loadCloud();
+      } else if (d.status === 'failed') {
+        clearInterval(S.poll);
+        $('scanProgressMsg').innerHTML = '<span class="warn">✕ ' + (d.message || 'Reconstruction failed') + '</span>';
+      } else {
+        const bar = $('scanProgressBar');
+        const cur = parseFloat(bar.style.width) || 5;
+        setProgress(Math.min(95, cur + 2), d.message || 'Processing…');
+      }
+    } catch (err) {
+      clearInterval(S.poll);
+      $('scanProgressMsg').textContent = 'Status check failed: ' + err.message;
+    }
+  };
+  S.poll = setInterval(tick, 3000);
+  tick();
+}
+
+/* ---------- three.js viewer ---------- */
+function ensureViewer() {
+  if (S.three) return S.three;
+  const el = $('scanViewer');
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(el.clientWidth, el.clientHeight);
+  el.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x050b14);
+  const camera = new THREE.PerspectiveCamera(60, el.clientWidth / el.clientHeight, 0.01, 100000);
+  camera.position.set(4, 3, 6);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  scene.add(new THREE.AmbientLight(0xffffff, 1.4));
+  const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+  dir.position.set(5, 10, 5);
+  scene.add(dir);
+  let downPos = null;
+  renderer.domElement.addEventListener('pointerdown', e => { downPos = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!downPos) return;
+    const dx = e.clientX - downPos[0], dy = e.clientY - downPos[1];
+    downPos = null;
+    if (dx * dx + dy * dy < 36) onViewerTap(e);
+  });
+  window.addEventListener('resize', () => {
+    renderer.setSize(el.clientWidth, el.clientHeight);
+    camera.aspect = el.clientWidth / el.clientHeight;
+    camera.updateProjectionMatrix();
+  });
+  const animate = () => { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); };
+  animate();
+  S.three = { renderer, scene, camera, controls, points: null, bbox: null, markers: [], line: null };
+  return S.three;
+}
+
+async function loadCloud() {
+  const v = ensureViewer();
+  if (v.points) { v.scene.remove(v.points); v.points.geometry.dispose(); v.points = null; }
+  clearMarks();
+  setProgress(100, 'Loading 3D view…');
+  const r = await fetch('/api/scan/' + S.jobId + '/pointcloud', { headers: sAuth() });
+  if (!r.ok) throw new Error('Could not load point cloud');
+  const buf = await r.arrayBuffer();
+  const geo = new PLYLoader().parse(buf);
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  const size = bb.getSize(new THREE.Vector3()).length() || 1;
+  const mat = new THREE.PointsMaterial({ size: size * 0.004, vertexColors: true, sizeAttenuation: true });
+  const points = new THREE.Points(geo, mat);
+  v.scene.add(points);
+  v.points = points; v.bbox = bb;
+  const c = bb.getCenter(new THREE.Vector3());
+  v.controls.target.copy(c);
+  v.camera.position.set(c.x + size * 0.7, c.y + size * 0.5, c.z + size * 0.7);
+  v.camera.near = size / 1000; v.camera.far = size * 100;
+  v.camera.updateProjectionMatrix();
+  setProgress(100, 'Ready — drag to orbit, pinch to zoom, tap two points to measure.');
+}
+
+const raycaster = new THREE.Raycaster();
+function onViewerTap(e) {
+  const v = S.three;
+  if (!v || !v.points) return;
+  const rect = v.renderer.domElement.getBoundingClientRect();
+  const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera({ x: nx, y: ny }, v.camera);
+  const size = v.bbox.getSize(new THREE.Vector3()).length();
+  raycaster.params.Points.threshold = size * 0.008;
+  const hits = raycaster.intersectObject(v.points);
+  if (!hits.length) return;
+  addClick(hits[0].point.clone());
+}
+
+function addClick(p) {
+  const v = S.three;
+  const size = v.bbox.getSize(new THREE.Vector3()).length();
+  const marker = new THREE.Mesh(
+    new THREE.SphereGeometry(Math.max(size * 0.008, 0.001), 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0xd4af37 }));
+  marker.position.copy(p);
+  v.scene.add(marker);
+  v.markers.push(marker);
+  S.clicks.push(p);
+  if (S.clicks.length === 2) finishTwoClicks();
+  else showLabel(p, 'Point 1 — tap second point');
+}
+
+function finishTwoClicks() {
+  const v = S.three;
+  const [a, b] = S.clicks;
+  const line = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([a, b]),
+    new THREE.LineBasicMaterial({ color: 0xd4af37 }));
+  v.scene.add(line); v.line = line;
+  const dist = a.distanceTo(b); // cloud is served pre-scaled to meters
+  const mid = a.clone().add(b).multiplyScalar(0.5);
+  if (S.mode === 'measure') {
+    showLabel(mid, S.scaleSet ? dist.toFixed(2) + ' m' : dist.toFixed(2) + ' units — set scale for meters');
+  } else {
+    showLabel(mid, 'Now enter meters below ↓');
+  }
+}
+
+function showLabel(p3, text) {
+  const v = S.three, el = $('scanViewer');
+  const sp = p3.clone().project(v.camera);
+  const lab = $('measureLabel');
+  lab.style.display = 'block';
+  lab.style.left = ((sp.x * 0.5 + 0.5) * el.clientWidth) + 'px';
+  lab.style.top = ((-sp.y * 0.5 + 0.5) * el.clientHeight) + 'px';
+  lab.textContent = text;
+}
+
+function clearMarks() {
+  const v = S.three; if (!v) return;
+  v.markers.forEach(m => { v.scene.remove(m); m.geometry.dispose(); });
+  v.markers = [];
+  if (v.line) { v.scene.remove(v.line); v.line.geometry.dispose(); v.line = null; }
+  const lab = $('measureLabel');
+  if (lab) lab.style.display = 'none';
+  S.clicks = [];
+}
+
+/* ---------- modes / scale / views / share ---------- */
+function setMode(m) {
+  S.mode = m;
+  $('modeMeasure').classList.toggle('active', m === 'measure');
+  $('modeScale').classList.toggle('active', m === 'scale');
+  $('scaleRow').classList.toggle('hidden', m !== 'scale');
+  clearMarks();
+}
+$('modeMeasure').addEventListener('click', () => setMode('measure'));
+$('modeScale').addEventListener('click', () => setMode('scale'));
+
+function updateScaleStatus() {
+  const el = $('scanScaleStatus');
+  if (S.scaleSet) el.innerHTML = '<span class="ok">✓ Scale set — measurements read in meters.</span>';
+  else el.textContent = 'Scale not set — tap ⚖️, tap two points a known distance apart, enter the meters.';
+}
+
+$('btnApplyScale').addEventListener('click', async () => {
+  const meters = parseFloat($('scaleMeters').value);
+  if (S.clicks.length !== 2) { alert('Tap two points in the viewer first.'); return; }
+  if (!(meters > 0)) { alert('Enter the real distance in meters.'); return; }
+  const [a, b] = S.clicks;
+  const st = $('scanScaleStatus');
+  st.textContent = 'Setting scale…';
+  try {
+    const r = await fetch('/api/scan/' + S.jobId + '/set-scale', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...sAuth() },
+      body: JSON.stringify({ ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, meters })
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'failed');
+    S.scaleSet = true;
+    updateScaleStatus();
+    await loadCloud();
+    clearMarks();
+    st.innerHTML = '<span class="ok">✓ ' + d.message + '</span>';
+  } catch (err) { st.textContent = 'Scale failed: ' + err.message; }
+});
+
+$('btnTopView').addEventListener('click', () => {
+  const v = S.three; if (!v || !v.bbox) return;
+  const c = v.bbox.getCenter(new THREE.Vector3());
+  const s = v.bbox.getSize(new THREE.Vector3());
+  // look down the shortest axis (usually room height) ≈ floor-plan view
+  const order = [['x', s.x], ['y', s.y], ['z', s.z]].sort((p, q) => p[1] - q[1]);
+  const d = Math.max(s.x, s.y, s.z) * 1.25;
+  const pos = c.clone(); pos[order[0][0]] += d;
+  v.camera.up.set(0, 0, 0); v.camera.up[order[1][0]] = 1;
+  v.camera.position.copy(pos);
+  v.controls.target.copy(c);
+});
+
+$('btnShare').addEventListener('click', async () => {
+  const st = $('scanShareStatus');
+  st.textContent = 'Creating link…';
+  try {
+    const r = await fetch('/api/scan/' + S.jobId + '/share', { method: 'POST', headers: sAuth() });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'failed');
+    const url = location.origin + d.share_url;
+    try { await navigator.clipboard.writeText(url); }
+    catch (e) { prompt('Copy your share link:', url); return; }
+    st.innerHTML = '<span class="ok">✓ Share link copied — anyone with it can view (no login).</span>';
+  } catch (err) { st.textContent = 'Share failed: ' + err.message; }
+});
+</script>
+</body>
+</html>

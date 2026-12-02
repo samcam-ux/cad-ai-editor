@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>3D Scan — shared view</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, sans-serif; background: #0a1628; color: #fff; }
+  #bar { padding: 12px 16px; background: #132540; display: flex; align-items: center; gap: 10px; }
+  #bar h1 { color: #d4af37; font-size: 17px; flex: 1; }
+  #bar button { background: #1a3a5c; color: #fff; border: 1px solid #2a4a6c; border-radius: 8px; padding: 8px 12px; font-size: 13px; cursor: pointer; }
+  #bar button.active { background: #d4af37; color: #0a1628; border-color: #d4af37; font-weight: 700; }
+  #viewer { width: 100vw; height: calc(100vh - 57px); position: relative; touch-action: none; }
+  #viewer canvas { display: block; }
+  #label { position: absolute; background: rgba(10,22,40,.92); border: 1px solid #d4af37; color: #d4af37; padding: 4px 10px; border-radius: 8px; font-size: 13px; font-weight: 700; pointer-events: none; transform: translate(-50%,-140%); display: none; white-space: nowrap; }
+  #hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #888; font-size: 12px; background: rgba(10,22,40,.8); padding: 6px 12px; border-radius: 8px; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="bar">
+  <h1>📸 3D Scan</h1>
+  <button id="btnTop">⬒ Top view</button>
+  <button id="btnMeasure" class="active">📏 Measure</button>
+</div>
+<div id="viewer"><div id="label"></div><div id="hint">Drag to orbit · pinch to zoom · tap two points to measure</div></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+
+const JOB_ID = "__JOB_ID__";
+const TOKEN = "__SHARE_TOKEN__";
+const SCALE_SET = "__SCALE_SET__" === "1";
+
+const el = document.getElementById('viewer');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(el.clientWidth, el.clientHeight);
+el.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x050b14);
+const camera = new THREE.PerspectiveCamera(60, el.clientWidth / el.clientHeight, 0.01, 100000);
+camera.position.set(4, 3, 6);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.AmbientLight(0xffffff, 1.4));
+const markers = [];
+let line = null, clicks = [], points = null, bbox = null, measureOn = true;
+
+const r = await fetch(`/api/scan/${JOB_ID}/pointcloud?token=${TOKEN}`);
+if (!r.ok) { document.getElementById('hint').textContent = 'Could not load this scan.'; throw new Error('load failed'); }
+const geo = new PLYLoader().parse(await r.arrayBuffer());
+geo.computeBoundingBox();
+bbox = geo.boundingBox;
+const size = bbox.getSize(new THREE.Vector3()).length() || 1;
+points = new THREE.Points(geo, new THREE.PointsMaterial({ size: size * 0.004, vertexColors: true, sizeAttenuation: true }));
+scene.add(points);
+const c = bbox.getCenter(new THREE.Vector3());
+controls.target.copy(c);
+camera.position.set(c.x + size * 0.7, c.y + size * 0.5, c.z + size * 0.7);
+camera.near = size / 1000; camera.far = size * 100;
+camera.updateProjectionMatrix();
+
+const ray = new THREE.Raycaster();
+let downPos = null;
+renderer.domElement.addEventListener('pointerdown', e => { downPos = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downPos || !measureOn) return;
+  const dx = e.clientX - downPos[0], dy = e.clientY - downPos[1];
+  downPos = null;
+  if (dx * dx + dy * dy > 36 || !points) return;
+  const rect = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera({
+    x: ((e.clientX - rect.left) / rect.width) * 2 - 1,
+    y: -((e.clientY - rect.top) / rect.height) * 2 + 1
+  }, camera);
+  ray.params.Points.threshold = size * 0.008;
+  const hits = ray.intersectObject(points);
+  if (!hits.length) return;
+  const p = hits[0].point.clone();
+  const m = new THREE.Mesh(new THREE.SphereGeometry(Math.max(size * 0.008, 0.001), 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0xd4af37 }));
+  m.position.copy(p); scene.add(m); markers.push(m); clicks.push(p);
+  if (clicks.length === 2) {
+    const [a, b] = clicks;
+    line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]),
+      new THREE.LineBasicMaterial({ color: 0xd4af37 }));
+    scene.add(line);
+    const d = a.distanceTo(b);
+    const mid = a.clone().add(b).multiplyScalar(0.5).project(camera);
+    const lab = document.getElementById('label');
+    lab.style.display = 'block';
+    lab.style.left = ((mid.x * 0.5 + 0.5) * el.clientWidth) + 'px';
+    lab.style.top = ((-mid.y * 0.5 + 0.5) * el.clientHeight) + 'px';
+    lab.textContent = SCALE_SET ? d.toFixed(2) + ' m' : d.toFixed(2) + ' units';
+  }
+});
+
+document.getElementById('btnMeasure').addEventListener('click', e => {
+  measureOn = !measureOn;
+  e.target.classList.toggle('active', measureOn);
+  markers.forEach(m => { scene.remove(m); m.geometry.dispose(); });
+  markers.length = 0; clicks = [];
+  if (line) { scene.remove(line); line.geometry.dispose(); line = null; }
+  document.getElementById('label').style.display = 'none';
+});
+document.getElementById('btnTop').addEventListener('click', () => {
+  const s = bbox.getSize(new THREE.Vector3());
+  const order = [['x', s.x], ['y', s.y], ['z', s.z]].sort((p, q) => p[1] - q[1]);
+  const pos = c.clone(); pos[order[0][0]] += Math.max(s.x, s.y, s.z) * 1.25;
+  camera.up.set(0, 0, 0); camera.up[order[1][0]] = 1;
+  camera.position.copy(pos); controls.target.copy(c);
+});
+window.addEventListener('resize', () => {
+  renderer.setSize(el.clientWidth, el.clientHeight);
+  camera.aspect = el.clientWidth / el.clientHeight;
+  camera.updateProjectionMatrix();
+});
+(function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); })();
+</script>
+</body>
+</html>

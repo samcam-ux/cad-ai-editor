@@ -16,6 +16,7 @@ from upwork import (build_proposal, calculate_bid, DEFAULT_SEARCH,
 from auth import init_db, register, login, get_user_by_token, use_credit
 from billing import create_checkout_session, handle_webhook, is_configured
 from auth import PLANS
+from scan import router as scan_router, init_scan_db
 from fastapi import Request, Header
 
 app = FastAPI(title="CAD AI Editor", version="0.1.0")
@@ -33,6 +34,7 @@ jobs: dict = {}
 
 # Initialize database
 init_db()
+init_scan_db()  # 3D scan jobs table (additive)
 
 
 class RegisterRequest(BaseModel):
@@ -325,6 +327,9 @@ async def upwork_send_deliverable(req: UpworkSendRequest,
                 "violate Upwork's Terms of Use.",
     }
 
+
+# 3D Scan routes (additive — see backend/scan.py)
+app.include_router(scan_router)
 
 # Serve frontend (flat: index.html at root, also copied to frontend/ by Docker)
 _frontend_dir = FRONTEND if FRONTEND.exists() else BASE

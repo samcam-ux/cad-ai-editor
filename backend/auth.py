@@ -138,6 +138,22 @@ def use_credit(user_id: str) -> bool:
     return True
 
 
+def refund_credits(user_id: str, n: int = 1):
+    """Add credits back (e.g. failed scan reconstruction). No-op for
+    pro/unlimited plans, which never consume credits."""
+    db = _db()
+    user = db.execute(
+        "SELECT plan FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    if user and user["plan"] not in ("pro", "unlimited"):
+        db.execute(
+            "UPDATE users SET credits = credits + ? WHERE id = ?",
+            (n, user_id),
+        )
+        db.commit()
+    db.close()
+
+
 def upgrade_plan(user_id: str, plan: str, stripe_customer_id: str = None):
     """Upgrade user after successful Stripe payment."""
     db = _db()

@@ -1,0 +1,15 @@
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+python-multipart==0.0.6
+ezdxf==1.4.5
+pymupdf>=1.24.0
+pydantic==2.5.0
+numpy>=1.26.0
+# NOTE: 3D scan reconstruction is intentionally NOT installed here.
+# - opensfm: NOT on PyPI (pip install opensfm -> "No matching distribution");
+#   building from source needs a C++ toolchain + Ceres solver — unworkable
+#   in small Railway containers.
+# - dust3r (alt engine): needs PyTorch (~1GB) + ~2GB model weights + GBs of
+#   RAM — viable only on a larger container/GPU worker, not this image.
+# See SCAN-FEATURE.md. The scan API runs without them and fails jobs
+# gracefully (with credit refund) until an engine is deployed.
